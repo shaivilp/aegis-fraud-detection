@@ -8,22 +8,13 @@ The samples come from the training split only, so the test rows stay unread.
 """
 import pandas as pd
 
+from features import SECONDS_PER_DAY, card_key
 from fraud import DATA_DIR, ID, NOT_FEATURES, ROOT, SPLITS, TARGET, TIME, load_splits
 from mustcite import save_results
 
-SECONDS_PER_DAY = 86400
-CARD_COLUMNS = [f"card{i}" for i in range(1, 7)]
 CLASS_NAMES = {0: "not fraud", 1: "fraud"}
 # A few readable columns only: no transaction ids and no card or address codes.
 SAMPLE_COLUMNS = ["TransactionAmt", "ProductCD", "card4", "card6", "P_emaildomain", "R_emaildomain", "DeviceType"]
-
-
-def card_key(df):
-    """All six card columns joined into one string: an approximate id for a card."""
-    key = df[CARD_COLUMNS[0]].astype(object).fillna("na").astype(str)
-    for column in CARD_COLUMNS[1:]:
-        key = key + "|" + df[column].astype(object).fillna("na").astype(str)
-    return key
 
 
 def split_summary(df, features):

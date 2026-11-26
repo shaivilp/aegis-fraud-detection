@@ -103,3 +103,20 @@ def evaluate(y_true, y_score, threshold):
         "rows": int(len(y_true)),
         "fraud_rate": float(y_true.mean()),  # also the PR-AUC of random guessing
     }
+
+
+def evaluate_groups(y_true, y_score, threshold, groups):
+    """`evaluate` on each group of rows (for example each week), with the same validation threshold.
+
+    Returns {group: metrics}. A group whose rows are all one class is skipped, because PR-AUC and
+    ROC-AUC need both classes. Compare a group's PR-AUC with its own fraud_rate, its random baseline.
+    """
+    y_true = np.asarray(y_true).astype(int)
+    y_score = np.asarray(y_score, dtype=float)
+    groups = np.asarray(groups)
+    results = {}
+    for group in np.unique(groups):
+        rows = groups == group
+        if len(np.unique(y_true[rows])) == 2:
+            results[str(group)] = evaluate(y_true[rows], y_score[rows], threshold)
+    return results
