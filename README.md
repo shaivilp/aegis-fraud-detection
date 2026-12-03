@@ -12,7 +12,7 @@
 - `reference_lgbm.py`
 - `summarize_results.py`
 
-It also wrote `level2_tabpfn.py` and its Colab cells, and tested them on small samples on my laptop. I run Level 2 on Colab's GPU. It also added `evaluate_groups` to `fraud.py` and moved the Level 0 pipeline into a function, without changing its results. It proposed the Level 1 design and tuning plan; I approved it and chose the second history entity (the card with the email domain). Claude Code drafted the factual parts of section 7: what was built, the tables, and the figures, all from `results/`. It did not search the web or read any Kaggle page or competition code.
+It also wrote `level2_tabpfn.py` and its Colab cells, and tested them on small samples on my laptop. My laptop's GPU ran out of memory at Level 2's full sizes, so Claude Code wrote `metis_level2.pbs` and the setup steps, and I ran Level 2 on NIU's Metis cluster. Claude Code extended `summarize_results.py` with the Level 2 tables and drafted the factual parts of section 8 from `results/`. It also added `evaluate_groups` to `fraud.py` and moved the Level 0 pipeline into a function, without changing its results. It proposed the Level 1 design and tuning plan; I approved it and chose the second history entity (the card with the email domain). Claude Code drafted the factual parts of section 7: what was built, the tables, and the figures, all from `results/`. It did not search the web or read any Kaggle page or competition code.
 
 ## 1. Task
 
@@ -248,6 +248,108 @@ The Level 3 question stays the same: how much of a random split's advantage come
 * Unseen cards are only about 2% of rows on the time split and have a different fraud rate. I'll report each PR-AUC next to its group's fraud rate and with the spread over seeds, instead of comparing raw numbers.
 * The drop over time isn't a single number. It grows over the first few weeks and then levels off, so I'll also break the time-split score down by week.
 
+## 8. Level 2: TabPFN before and after fine-tuning
+
+All numbers in this section are printed by `python summarize_results.py` from the files in `results/`. Seeded rows show the mean ± the sample standard deviation over seeds 0, 1 and 2.
+
+### (a) What I built
+
+**Model.** [TabPFN](https://github.com/PriorLabs/TabPFN) v2 with its open weights (`tabpfn` 10.2.0). It is a Transformer pretrained on synthetic tables. It reads labeled training rows as context and predicts the rows to be scored in the same forward pass, so the pretrained model needs no gradient training on this data. I compare two versions of it: the pretrained weights, and the same model after fine-tuning. Both see the same training rows with the same settings, so only the weights differ.
+
+**Input.** 92 features, 49 of them categorical. These are the named columns, without the anonymous V columns and without the Level 1 history features. Categorical values become their Level 1 training-vocabulary codes. Numeric values stay raw, because TabPFN scales them and handles missing values itself.
+
+**Rows.** 30,000 training rows sampled from the most recent training weeks. The model is an ensemble of 4 members, and each member uses 10,000 of those rows as its context. Validation and test rows are never sampled.
+
+**Fine-tuning.** I used TabPFN's own fine-tuning loop on the same 30,000 rows, with one change: after every epoch it scores PR-AUC on the full validation set (the library checks ROC-AUC) and keeps the epoch with the best PR-AUC. The loop runs at most 10 epochs and stops after 3 epochs without improvement or after 1,200 seconds. Epoch 0 means the pretrained weights before any update.
+
+**Scoring.** Every model is scored on the full validation set (88,581 rows) and the full test set (88,581 rows). The threshold is the one that reaches precision 0.50 on validation, and it is reused unchanged on test.
+
+**Settings tried on validation.** Seed 0. First the share of fraud in the sampled rows, using the pretrained model, then the fine-tuning learning rate, using the chosen rows:
+
+| Run | Rows | Fraud share in the rows | Learning rate | Validation PR-AUC | Kept epoch | Seconds |
+|---|---|---:|---:|---:|---:|---:|
+| base_recent_natural | as they come | 0.041 | – | 0.473 | – | 57 |
+| **base_recent_fraud10** | **10% fraud** | 0.100 | – | **0.499** | – | 57 |
+| ft_lr3e-06 | 10% fraud | 0.100 | 3e-06 | 0.523 | 9 | 1184 |
+| **ft_lr1e-05** | **10% fraud** | 0.100 | **1e-05** | **0.541** | 6 | 1078 |
+
+Files: `results/level2_tabpfn_tune_<run>_val.json`. The final runs use the rows with 10% fraud and learning rate 1e-05, the best on validation. The script reads both choices from these files, so the final runs could not see a test number.
+
+### (b) How it compares
+
+| Level | Model | Split | PR-AUC | ROC-AUC | Precision at the threshold | Recall at the threshold |
+|---|---|---|---:|---:|---:|---:|
+| 0 | Logistic regression | Validation | 0.410 | 0.848 | 0.500 | 0.363 |
+| 0 | Logistic regression | Test | 0.187 | 0.832 | 0.296 | 0.367 |
+| 1 | Embedding MLP + history features | Validation | 0.542 ± 0.006 | 0.886 ± 0.002 | 0.500 ± 0.000 | 0.553 ± 0.012 |
+| 1 | Embedding MLP + history features | Test | 0.458 ± 0.017 | 0.864 ± 0.008 | 0.414 ± 0.010 | 0.507 ± 0.025 |
+| Reference | LightGBM on the Level 1 features (not a level) | Validation | 0.622 | 0.926 | 0.500 | 0.612 |
+| Reference | LightGBM on the Level 1 features (not a level) | Test | 0.523 | 0.891 | 0.435 | 0.551 |
+| 2 | TabPFN, not fine-tuned | Validation | 0.496 ± 0.003 | 0.882 ± 0.001 | 0.500 ± 0.000 | 0.462 ± 0.015 |
+| 2 | TabPFN, not fine-tuned | Test | 0.469 ± 0.003 | 0.879 ± 0.002 | 0.447 ± 0.006 | 0.483 ± 0.004 |
+| 2 | TabPFN, fine-tuned | Validation | 0.544 ± 0.005 | 0.903 ± 0.003 | 0.500 ± 0.000 | 0.523 ± 0.005 |
+| 2 | TabPFN, fine-tuned | Test | 0.479 ± 0.003 | 0.883 ± 0.004 | 0.434 ± 0.005 | 0.508 ± 0.011 |
+
+Files: `results/level2_tabpfn_base_seed{0,1,2}_*.json` and `results/level2_tabpfn_ft_seed{0,1,2}_*.json`. My proposal forecast a Level 2 validation PR-AUC of 0.42 (a forecast, not a result).
+
+**Validation PR-AUC per fine-tuning epoch** (`config.epoch_log` in `results/level2_tabpfn_ft_seed{0,1,2}_val.json`). Epoch 0 is the pretrained model. The kept epochs were 7, 5 and 7 for seeds 0, 1 and 2. An epoch is kept only if it beats the best earlier one by more than a tiny margin, so on a tie the earlier epoch is kept.
+
+| Seed | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0 | 0.499 | 0.504 | 0.523 | 0.535 | 0.538 | 0.540 | 0.543 | 0.543 | 0.543 | 0.543 | 0.543 |
+| 1 | 0.496 | 0.505 | 0.526 | 0.534 | 0.539 | 0.539 | 0.539 | 0.538 | 0.538 | – | – |
+| 2 | 0.492 | 0.497 | 0.513 | 0.528 | 0.536 | 0.544 | 0.547 | 0.549 | 0.548 | 0.548 | 0.548 |
+
+**PR-AUC by group.** Compare each PR-AUC with the group's fraud rate, which is its random-guessing value. The Level 2 numbers come from `by_group` in the Level 2 results files. Every model uses the threshold chosen on validation.
+
+| Group | Value | Split | Rows | Fraud rate | Level 0 | Level 1 | Level 2, not fine-tuned | Level 2, fine-tuned |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| week | 17 | Validation | 17,747 | 0.034 | 0.562 | 0.699 ± 0.019 | 0.621 ± 0.002 | 0.686 ± 0.009 |
+| week | 18 | Validation | 19,622 | 0.035 | 0.428 | 0.575 ± 0.006 | 0.530 ± 0.005 | 0.581 ± 0.006 |
+| week | 19 | Validation | 18,630 | 0.035 | 0.377 | 0.503 ± 0.034 | 0.464 ± 0.007 | 0.518 ± 0.007 |
+| week | 20 | Validation | 18,460 | 0.036 | 0.347 | 0.453 ± 0.014 | 0.435 ± 0.012 | 0.465 ± 0.007 |
+| week | 21 | Validation | 14,122 | 0.030 | 0.297 | 0.453 ± 0.024 | 0.393 ± 0.013 | 0.430 ± 0.002 |
+| week | 21 | Test | 6,256 | 0.034 | 0.483 | 0.584 ± 0.018 | 0.541 ± 0.013 | 0.565 ± 0.022 |
+| week | 22 | Test | 20,740 | 0.028 | 0.294 | 0.412 ± 0.030 | 0.424 ± 0.002 | 0.446 ± 0.008 |
+| week | 23 | Test | 20,944 | 0.033 | 0.222 | 0.420 ± 0.017 | 0.429 ± 0.002 | 0.438 ± 0.006 |
+| week | 24 | Test | 20,206 | 0.037 | 0.121 | 0.464 ± 0.004 | 0.509 ± 0.003 | 0.511 ± 0.004 |
+| week | 25 | Test | 17,681 | 0.042 | 0.361 | 0.496 ± 0.017 | 0.488 ± 0.010 | 0.490 ± 0.012 |
+| week | 26 | Test | 2,754 | 0.043 | 0.399 | 0.507 ± 0.049 | 0.522 ± 0.016 | 0.529 ± 0.009 |
+| card seen in training | no | Validation | 1,185 | 0.075 | 0.545 | 0.615 ± 0.056 | 0.743 ± 0.010 | 0.758 ± 0.020 |
+| card seen in training | yes | Validation | 87,396 | 0.034 | 0.406 | 0.540 ± 0.005 | 0.487 ± 0.003 | 0.537 ± 0.005 |
+| card seen in training | no | Test | 1,723 | 0.044 | 0.492 | 0.632 ± 0.060 | 0.720 ± 0.017 | 0.715 ± 0.022 |
+| card seen in training | yes | Test | 86,858 | 0.035 | 0.185 | 0.454 ± 0.016 | 0.463 ± 0.003 | 0.473 ± 0.002 |
+| has identity data | no | Validation | 72,927 | 0.021 | 0.132 | 0.303 ± 0.008 | 0.209 ± 0.015 | 0.318 ± 0.010 |
+| has identity data | yes | Validation | 15,654 | 0.097 | 0.643 | 0.754 ± 0.016 | 0.738 ± 0.005 | 0.746 ± 0.008 |
+| has identity data | no | Test | 69,913 | 0.019 | 0.073 | 0.186 ± 0.018 | 0.128 ± 0.003 | 0.156 ± 0.011 |
+| has identity data | yes | Test | 18,668 | 0.094 | 0.252 | 0.659 ± 0.011 | 0.679 ± 0.007 | 0.678 ± 0.009 |
+| product | C | Validation | 9,125 | 0.126 | 0.697 | 0.767 ± 0.012 | 0.785 ± 0.005 | 0.786 ± 0.005 |
+| product | H | Validation | 2,350 | 0.060 | 0.566 | 0.659 ± 0.047 | 0.567 ± 0.018 | 0.562 ± 0.022 |
+| product | R | Validation | 3,365 | 0.048 | 0.556 | 0.811 ± 0.016 | 0.753 ± 0.006 | 0.752 ± 0.011 |
+| product | S | Validation | 1,450 | 0.074 | 0.172 | 0.604 ± 0.065 | 0.402 ± 0.013 | 0.537 ± 0.102 |
+| product | W | Validation | 72,291 | 0.021 | 0.127 | 0.298 ± 0.010 | 0.197 ± 0.016 | 0.309 ± 0.011 |
+| product | C | Test | 9,388 | 0.135 | 0.613 | 0.659 ± 0.015 | 0.732 ± 0.010 | 0.728 ± 0.012 |
+| product | H | Test | 2,562 | 0.064 | 0.334 | 0.462 ± 0.013 | 0.417 ± 0.013 | 0.409 ± 0.023 |
+| product | R | Test | 4,190 | 0.051 | 0.562 | 0.804 ± 0.023 | 0.685 ± 0.021 | 0.687 ± 0.020 |
+| product | S | Test | 2,973 | 0.048 | 0.052 | 0.565 ± 0.013 | 0.494 ± 0.016 | 0.549 ± 0.033 |
+| product | W | Test | 69,468 | 0.019 | 0.069 | 0.178 ± 0.018 | 0.114 ± 0.004 | 0.143 ± 0.012 |
+
+### (c) Where and how long it ran
+
+TabPFN refuses the CPU at these sizes, and my laptop's GPU ran out of memory. So all Level 2 runs in `results/` ran on NIU's Metis cluster on one NVIDIA A100 GPU, with torch 2.5.1. The GPU model is from the job logs; the results files record the device as `cuda`. Each final run fits the model, then scores the full validation and test sets:
+
+| Model | Seeds | Total seconds per run |
+|---|---|---:|
+| TabPFN, not fine-tuned | 0, 1, 2 | 116, 117, 115 |
+| TabPFN, fine-tuned | 0, 1, 2 | 1259, 1052, 1243 |
+
+The plan's 30-minute limit names a Colab T4. These times are on an A100, so they do not show how long a run takes on a T4.
+
+On the GPU, the pretrained model reproduces exactly, but fine-tuning does not. The tuning run `base_recent_fraud10` and the final not-fine-tuned seed 0 run have the same settings and the same validation PR-AUC, 0.499. The tuning run `ft_lr1e-05` and the final fine-tuned seed 0 run also have the same settings, but they scored 0.541 and 0.543 on validation and kept epochs 6 and 7.
+
+### (d) What I learned
+
+Fine-tuning achieved the Level 2 standard. The validation PR-AUC improved by ~0.048 (0.496±0.003→0.544±0.005), an enhancement of around 10x that of the large seed range. On testing however, the improvement reduced to just 0.010 (0.469→0.479). As the epoch, learning rate and 10% fraud rule were all validated, therefore the validation result is likely to be overly positive. Despite being trained on just 30,000 rows, the fine-tuned model performed equally well to Level 1 on validation (0.544 = 0.542) and better than Level 1 on test (0.479 > 0.458). Furthermore, the test range was considerably smaller (0.003 compared to 0.017). Again, LightGBM remains highly effective with validation and test results of 0.622 and 0.523 respectively. Nearly all the enhancement occurred within the areas of poorest pre-training performance; namely, non-identity rows (validation: 0.209→0.318, test: 0.128→0.156) and product W (0.197→0.309). Rows containing identity information and products C, H and R all showed little change. Product S had a large increase (0.402→0.537) but this is too variable to trust as it has a large range (0.102). Most of the enhancement was realised within the initial 5 epochs. The number of epochs used were 7, 5 and 7 so the maximum of 10 was never reached. However, fine-tuning is time consuming and takes approximately between 1050-1260 seconds per instance compared to 116 seconds for pre-training. Furthermore, results obtained using the same GPU parameters can vary by ~0.002 – although this is relatively minor when compared to the validation enhancement, it is a fifth of the test enhancement.
 
 ## Results
 
@@ -256,6 +358,8 @@ The Level 3 question stays the same: how much of a random split's advantage come
 | 0 | Logistic regression | 0.410 | 0.187 | `results/level0_logreg_val.json`, `results/level0_logreg_test.json` |
 | 1 | Embedding MLP + history features | 0.542 ± 0.006 | 0.458 ± 0.017 | `results/level1_mlp_seed{0,1,2}_val.json`, `results/level1_mlp_seed{0,1,2}_test.json` |
 | Reference | LightGBM on the Level 1 features (not a level) | 0.622 | 0.523 | `results/reference_lgbm_val.json`, `results/reference_lgbm_test.json` |
+| 2 | TabPFN, not fine-tuned | 0.496 ± 0.003 | 0.469 ± 0.003 | `results/level2_tabpfn_base_seed{0,1,2}_val.json`, `results/level2_tabpfn_base_seed{0,1,2}_test.json` |
+| 2 | TabPFN, fine-tuned | 0.544 ± 0.005 | 0.479 ± 0.003 | `results/level2_tabpfn_ft_seed{0,1,2}_val.json`, `results/level2_tabpfn_ft_seed{0,1,2}_test.json` |
 
 Seeded rows show the mean ± the sample standard deviation over seeds 0, 1 and 2.
 
@@ -279,17 +383,26 @@ python summarize_results.py        # prints the tables in this README from resul
 
 Level 1 trains on the CPU when no CUDA GPU is present, because Apple's MPS GPU gives slightly different results on every run with the same seed. On the CPU, a rerun reproduces the results files exactly.
 
-Level 2 needs a CUDA GPU: TabPFN refuses the CPU for more than 1,000 training rows. I run it on a free Colab T4 with the Level 2 cells of `run_on_colab.ipynb`, in this order:
+Level 2 needs a CUDA GPU: TabPFN refuses the CPU for more than 1,000 training rows. The steps, in this order:
 
 ```
 python level2_tabpfn.py --smoke       # code check on tiny samples, saves nothing
-python level2_tabpfn.py --time        # times scoring and one fine-tuning epoch, estimates a full run
+python level2_tabpfn.py --time        # optional: times scoring and one fine-tuning epoch, estimates a full run
 python level2_tabpfn.py --tune-base   # seed 0, full validation: natural fraud share or 10% fraud in the rows
 python level2_tabpfn.py --tune-ft     # seed 0, full validation: the fine-tuning learning rate
 python level2_tabpfn.py --seed 0      # final, before and after fine-tuning: validation and test (then 1, 2)
 ```
 
-TabPFN uses the open v2 weights, which are downloaded from Hugging Face on the first run.
+Each step reads the choices of the step before it from `results/`, so run them one after another, never at the same time. The Level 2 results here ran on NIU's Metis cluster with `metis_level2.pbs`; its comments give the one-time setup (Python 3.10, torch 2.5.1 for CUDA 11.8, `pip install -r requirements.txt`, and downloading the TabPFN weights on the login node, since compute nodes may have no internet). On Metis:
+
+```
+qsub -v STEP=smoke metis_level2.pbs                                   # check its log before going on
+BASE=$(qsub -v STEP=tune-base metis_level2.pbs)
+TUNE=$(qsub -W depend=afterok:$BASE -v STEP=tune-ft metis_level2.pbs)  # each job waits for the one before
+for s in 0 1 2; do qsub -W depend=afterok:$TUNE -v STEP=final,SEED=$s metis_level2.pbs; done
+```
+
+The Level 2 cells of `run_on_colab.ipynb` run the same steps on a Colab GPU. TabPFN uses the open v2 weights, which are downloaded from Hugging Face on the first run.
 
 `mustcite.py` and `data/` come from the course template and are left unchanged. This project uses only `save_results` from `mustcite.py`.
 

@@ -13,12 +13,13 @@
 #   python -c "import numpy as np; from tabpfn import TabPFNClassifier; from tabpfn.constants import ModelVersion; TabPFNClassifier.create_default_for_version(ModelVersion.V2, device='cpu').fit(np.random.rand(50, 3), np.arange(50) % 2)"
 #   # Copy ieee_data/ from the laptop with scp (it is never committed)
 #
-# Submit from the repo folder, one step at a time, in the order of level2_tabpfn.py's docstring:
-#   qsub -v STEP=smoke metis_level2.pbs
-#   qsub -v STEP=time metis_level2.pbs
-#   qsub -v STEP=tune-base metis_level2.pbs
-#   qsub -v STEP=tune-ft metis_level2.pbs
-#   qsub -v STEP=final metis_level2.pbs            # seeds 0, 1, 2 (or add SEED=0 for one seed)
+# Submit from the repo folder. Each step reads the previous step's results files, so a step must not
+# start before the one before it has finished: chain them with depend=afterok.
+#   qsub -v STEP=smoke metis_level2.pbs                     # check its log first
+#   qsub -v STEP=time metis_level2.pbs                      # optional: estimates run times, saves nothing
+#   BASE=$(qsub -v STEP=tune-base metis_level2.pbs)
+#   TUNE=$(qsub -W depend=afterok:$BASE -v STEP=tune-ft metis_level2.pbs)
+#   for s in 0 1 2; do qsub -W depend=afterok:$TUNE -v STEP=final,SEED=$s metis_level2.pbs; done
 # The log is Level2-TabPFN.o<jobid> in the folder qsub was run from.
 #PBS -N Level2-TabPFN
 #PBS -j oe

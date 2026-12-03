@@ -98,36 +98,62 @@ if with_history and all(without):
     print(f"| Without history features | {cell([r['metrics']['pr_auc'] for r in without])} | "
           f"`level1_mlp_ablate_no_history_seed{{0,1,2}}_val.json` |")
 
-# Past the average: Level 0 (refit in level0_diagnosis.json) next to Level 1 (mean ± sd over seeds), by group
+# Past the average: Level 0 (refit in level0_diagnosis.json) next to the seeded models (mean ± sd over seeds), by group.
+# The Level 2 columns appear once its final files exist.
 diagnosis = load("level0_diagnosis")
-level1 = {split: runs("level1_mlp", True, split) for split in ("val", "test")}
-if diagnosis and level1["val"] and level1["test"]:
-    print("\n## PR-AUC by group (Level 0 from `level0_diagnosis.json`, Level 1 mean ± sd over seeds 0, 1, 2)\n")
+by_group_models = [("Level 1", "level1_mlp"), ("Level 2 not fine-tuned", "level2_tabpfn_base"),
+                   ("Level 2 fine-tuned", "level2_tabpfn_ft")]
+by_group_models = [(label, {split: runs(prefix, True, split) for split in ("val", "test")})
+                   for label, prefix in by_group_models]
+by_group_models = [(label, r) for label, r in by_group_models if r["val"] and r["test"]]
+if diagnosis and by_group_models:
+    print("\n## PR-AUC by group (Level 0 from `level0_diagnosis.json`, the others mean ± sd over seeds 0, 1, 2)\n")
     print("Compare each PR-AUC with the group's fraud rate, its random-guessing value.\n")
-    print("| Group | Value | Split | Rows | Fraud rate | Level 0 PR-AUC | Level 1 PR-AUC |")
-    print("|---|---|---|---:|---:|---:|---:|")
+    print("| Group | Value | Split | Rows | Fraud rate | Level 0 PR-AUC | "
+          + " | ".join(f"{label} PR-AUC" for label, _ in by_group_models) + " |")
+    print("|---|---|---|---:|---:|---:|" + "---:|" * len(by_group_models))
     for group in ("week", "card_seen_in_train", "has_identity", "product"):
         for split, split_name in (("val", "Validation"), ("test", "Test")):
             level0 = diagnosis["metrics"][split]["by_group"][group]
             for value, m0 in level0.items():
-                m1 = [m["by_group"][group].get(value) for m in level1[split]]
-                if all(m1):
-                    print(f"| {group} | {value} | {split_name} | {m0['rows']:,} | {m0['fraud_rate']:.3f} | "
-                          f"{m0['pr_auc']:.3f} | {cell([m['pr_auc'] for m in m1])} |")
+                cells = []
+                for _, results in by_group_models:
+                    per_seed = [m["by_group"][group].get(value) for m in results[split]]
+                    cells.append(cell([m["pr_auc"] for m in per_seed]) if all(per_seed) else "-")
+                print(f"| {group} | {value} | {split_name} | {m0['rows']:,} | {m0['fraud_rate']:.3f} | "
+                      f"{m0['pr_auc']:.3f} | " + " | ".join(cells) + " |")
 
 # Level 2: the choices on validation, and which fine-tuning epoch each final run kept (0 = pretrained weights)
 level2_tune = sorted(RESULTS.glob("level2_tabpfn_tune_*_val.json"))
 if level2_tune:
     print("\n## Level 2 tuning on the full validation set (seed 0)\n")
-    print("| Run | Rows | Learning rate | Validation PR-AUC | Kept epoch | Seconds |")
-    print("|---|---|---:|---:|---:|---:|")
+    print("| Run | Rows | Fraud share in the rows | Learning rate | Validation PR-AUC | Kept epoch | Seconds |")
+    print("|---|---|---:|---:|---:|---:|---:|")
     for path in level2_tune:
         record = json.loads(path.read_text())
         config = record["config"]
         print(f"| {path.stem.removeprefix('level2_tabpfn_tune_').removesuffix('_val')} | {config['row_rule']} | "
-              f"{config.get('learning_rate', '-')} | {record['metrics']['pr_auc']:.3f} | "
-              f"{config.get('kept_epoch', '-')} | {config['total_seconds']:.0f} |")
+              f"{config['sample_fraud_rate']:.3f} | {config.get('learning_rate', '-')} | "
+              f"{record['metrics']['pr_auc']:.3f} | {config.get('kept_epoch', '-')} | {config['total_seconds']:.0f} |")
 finetuned = [load(f"level2_tabpfn_ft_seed{s}_val") for s in SEEDS]
 if all(finetuned):
     print("\nLevel 2 fine-tuned, kept epoch per seed (0 = the pretrained weights were kept): "
           + ", ".join(f"seed {s} epoch {r['config']['kept_epoch']}" for s, r in zip(SEEDS, finetuned)))
+    # Validation PR-AUC after each fine-tuning epoch (epoch 0 = the pretrained weights, before any update)
+    print("\n## Level 2 fine-tuning, validation PR-AUC per epoch (0 = before fine-tuning)\n")
+    epochs = max(len(r["config"]["epoch_log"]) for r in finetuned)
+    print("| Seed | " + " | ".join(str(e) for e in range(epochs)) + " |")
+    print("|---|" + "---:|" * epochs)
+    for s, r in zip(SEEDS, finetuned):
+        log = {e["epoch"]: e["val_pr_auc"] for e in r["config"]["epoch_log"]}
+        print(f"| {s} | " + " | ".join(f"{log[e]:.3f}" if e in log else "-" for e in range(epochs)) + " |")
+
+# Level 2 run times: one final run = fit, then scoring the full validation and test sets
+final_runs = [(kind, s, load(f"level2_tabpfn_{kind}_seed{s}_val")) for kind in ("base", "ft") for s in SEEDS]
+if all(r for _, _, r in final_runs):
+    print("\n## Level 2 final runs: time per run\n")
+    print("| Model | Seed | Device | Fit seconds | Total seconds |")
+    print("|---|---:|---|---:|---:|")
+    for kind, s, r in final_runs:
+        c = r["config"]
+        print(f"| {c['model']} | {s} | {c['device']} | {c['fit_seconds']:.0f} | {c['total_seconds']:.0f} |")
