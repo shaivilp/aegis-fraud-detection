@@ -248,6 +248,8 @@ The Level 3 question stays the same: how much of a random split's advantage come
 * Unseen cards are only about 2% of rows on the time split and have a different fraud rate. I'll report each PR-AUC next to its group's fraud rate and with the spread over seeds, instead of comparing raw numbers.
 * The drop over time isn't a single number. It grows over the first few weeks and then levels off, so I'll also break the time-split score down by week.
 
+**Level 2.** I ran TabPFN v2 before and after fine-tuning, with seeds 0, 1 and 2, on validation and test. What I built, how it compares with Levels 0 and 1, and what I learned are in [section 8](#8-level-2-tabpfn-before-and-after-fine-tuning). Level 2 is also a row of the [Results](#results) table.
+
 ## 8. Level 2: TabPFN before and after fine-tuning
 
 All numbers in this section are printed by `python summarize_results.py` from the files in `results/`. Seeded rows show the mean ± the sample standard deviation over seeds 0, 1 and 2.
