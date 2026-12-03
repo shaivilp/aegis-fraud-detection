@@ -1,0 +1,49 @@
+#!/bin/bash
+# Level 2 (TabPFN) on NIU's Metis cluster: one step of level2_tabpfn.py per job.
+# My laptop GPU (GTX 1650, 4 GB) runs out of memory at the real sizes, so Level 2 runs here.
+#
+# Setup, once, on the login node (no training there):
+#   git clone https://github.com/shaivilp/aegis-fraud-detection.git && cd aegis-fraud-detection
+#   module load python/python-3.10.9 cuda/cuda-11.8
+#   python3 -m venv .venv && source .venv/bin/activate
+#   python -m pip install --upgrade pip
+#   python -m pip install torch==2.5.1 --index-url https://download.pytorch.org/whl/cu118
+#   python -m pip install -r requirements.txt
+#   # Download the TabPFN v2 weights now: compute nodes may have no internet (tiny fit, a few seconds on CPU)
+#   python -c "import numpy as np; from tabpfn import TabPFNClassifier; from tabpfn.constants import ModelVersion; TabPFNClassifier.create_default_for_version(ModelVersion.V2, device='cpu').fit(np.random.rand(50, 3), np.arange(50) % 2)"
+#   # Copy ieee_data/ from the laptop with scp (it is never committed)
+#
+# Submit from the repo folder, one step at a time, in the order of level2_tabpfn.py's docstring:
+#   qsub -v STEP=smoke metis_level2.pbs
+#   qsub -v STEP=time metis_level2.pbs
+#   qsub -v STEP=tune-base metis_level2.pbs
+#   qsub -v STEP=tune-ft metis_level2.pbs
+#   qsub -v STEP=final metis_level2.pbs            # seeds 0, 1, 2 (or add SEED=0 for one seed)
+# The log is Level2-TabPFN.o<jobid> in the folder qsub was run from.
+#PBS -N Level2-TabPFN
+#PBS -j oe
+#PBS -l select=1:ncpus=8:mpiprocs=1:ngpus=1:mem=64gb
+#PBS -l walltime=04:00:00
+
+set -euo pipefail
+cd "$PBS_O_WORKDIR"   # the repo folder qsub was run from
+
+# Compute nodes do not inherit the login node's modules
+set +u
+source /etc/profile.d/modules.sh 2>/dev/null || source /usr/share/Modules/init/bash
+module load python/python-3.10.9 cuda/cuda-11.8
+source .venv/bin/activate
+set -u
+
+STEP="${STEP:-smoke}"
+SEED="${SEED:-}"
+case "$STEP" in
+    smoke|time|tune-base|tune-ft) ARGS=(--"$STEP") ;;
+    final) ARGS=(); [[ -n "$SEED" ]] && ARGS=(--seed "$SEED") ;;
+    *) echo "Unknown STEP=$STEP (smoke, time, tune-base, tune-ft, final)"; exit 1 ;;
+esac
+
+echo "Job ${PBS_JOBID:-?} on $(hostname), step $STEP ${SEED:+seed $SEED}, start $(date)"
+nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
+python -u level2_tabpfn.py "${ARGS[@]}"
+echo "End $(date)"
