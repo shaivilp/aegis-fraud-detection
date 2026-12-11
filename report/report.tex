@@ -1,0 +1,469 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+\usepackage{xurl}
+\graphicspath{{figures/}}
+
+% Mean +- sd, kept compact so the tables fit
+\newcommand{\ms}[2]{#1\,{\scriptsize$\pm$#2}}
+
+\begin{document}
+
+\title{Aegis: Detecting Transaction Fraud Forward in Time}
+
+\author{\IEEEauthorblockN{Shaivil Patel}
+\IEEEauthorblockA{CSCI 490-B9 Deep Learning, Fall 2026\\
+Department of Computer Science, Northern Illinois University\\
+DeKalb, Illinois, USA}}
+
+\maketitle
+
+\begin{abstract}
+Fraud is rare, and a fraud model has to score transactions that happen after everything it was trained on.
+I compared models on the IEEE-CIS Fraud Detection data (590,540 labeled transactions, 3.5\% fraud), split by time into 70\% training, 15\% validation and 15\% test, with PR-AUC as the main metric.
+Logistic regression (Level~0) reached 0.410 on validation and 0.187 on test.
+An MLP with learned embeddings for the categorical columns (Level~1) reached 0.542\,$\pm$\,0.006 and 0.458\,$\pm$\,0.017.
+TabPFN v2 fine-tuned on 30,000 rows (Level~2) reached 0.544\,$\pm$\,0.005 and 0.479\,$\pm$\,0.003.
+A LightGBM reference did better than all of them, with 0.622 and 0.523.
+For Level~3, I trained the same MLP on a random split, a card-disjoint split and the time split.
+The random split raised test PR-AUC to 0.783.
+The card-disjoint split, which has no time gap, scored 0.376, lower than the time split.
+This means the gain from a random split comes from having the same cards in training and test.
+\end{abstract}
+
+\begin{IEEEkeywords}
+fraud detection, imbalanced classification, tabular deep learning, TabPFN, evaluation splits
+\end{IEEEkeywords}
+
+%% ---------------------------------------------------------------------------
+\section{Introduction}
+The task is to predict whether an online transaction is fraud.
+The input is one transaction: its amount, product code, card and address fields, email domains, device and identity information when it exists, and Vesta's anonymized features.
+The output is a fraud probability.
+A payment company or merchant could use this score to decide which transactions to block or send to a person for review.
+The problem is hard for a few reasons.
+Only 3.52\% of training transactions are fraud, 45\% of the feature values are missing, several important fields have thousands of distinct values, and the model has to work on transactions that come later than the ones it learned from.
+I built three levels of models and evaluated them on a time split.
+On test, logistic regression got 0.187 PR-AUC, an embedding MLP got 0.458, and TabPFN, a pretrained tabular Transformer, got 0.479 after fine-tuning on only 30,000 rows.
+A LightGBM reference got 0.523.
+For Level~3, I asked how much a random split changes the score.
+The same MLP got 0.783 on a random split but 0.376 when each card was kept on one side of the split, so the higher score comes from repeat cards and not from ignoring time.
+
+%% ---------------------------------------------------------------------------
+\section{Related Work}
+
+The data comes from the IEEE-CIS Fraud Detection competition on Kaggle~\cite{kaggle}, with transactions from the payment company Vesta.
+The organizers explained that a transaction is labeled fraud when a chargeback is reported on the card, and that later transactions linked to it by account, email or address are labeled fraud as well~\cite{labels}.
+Competitors were scored on a hidden test set.
+I only use the public labeled file and hold out its last weeks myself.
+
+The first-place team~\cite{fraudsquad} built client IDs from card, address and time fields, computed aggregate features for each client, and blended several gradient-boosted tree models.
+My history features follow a similar idea on a smaller scale, with counts and time gaps per approximate card.
+The difference is that my features only use earlier transactions, and my main models are neural networks instead of trees.
+
+Guo and Berkhahn~\cite{entity} showed that a neural network can handle categorical columns with many values by learning a small vector for each value instead of one-hot encoding them.
+My Level~1 model uses this idea, with one embedding table per categorical column.
+
+TabPFN v2~\cite{tabpfn} is a Transformer pretrained on millions of synthetic tables.
+It takes labeled rows as context and predicts new rows in one forward pass, and it was built for tables of up to about 10,000 rows.
+My training split is about 40 times larger than that, so I had to subsample it.
+I compare the pretrained model with a fine-tuned version to see what fine-tuning adds.
+
+The public project in~\cite{lflsphere} compares random and chronological evaluation on this data and reports how much a random split raises PR-AUC.
+It is the closest work to my Level~3 question.
+I add a third split that keeps each card on one side, so the gap can be broken into a part from repeat cards and a part from change over time.
+
+%% ---------------------------------------------------------------------------
+\section{Data}
+
+I use the two labeled files from~\cite{kaggle}.
+\texttt{train\_transaction.csv} is joined with \texttt{train\_identity.csv} on \texttt{TransactionID}, which gives 590,540 transactions and 431 feature columns.
+The data is not included in my repository.
+A script downloads it with the Kaggle API.
+
+I sorted the rows by \texttt{TransactionDT} and cut at timestamps.
+The first 70\% of rows are training, the next 15\% are validation and the last 15\% are test, and rows with the same timestamp always stay in the same split.
+A deployed model predicts future fraud from past fraud, so training has to come before validation, and validation before test.
+Table~\ref{tab:data} shows the counts.
+
+\begin{table}[t]
+\caption{Examples per class and split (time split), from \texttt{data\_check.json}.}
+\label{tab:data}
+\centering
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+ & Train & Validation & Test \\
+\midrule
+Not fraud (0) & 398,840 & 85,539 & 85,498 \\
+Fraud (1) & 14,538 & 3,042 & 3,083 \\
+Total & 413,378 & 88,581 & 88,581 \\
+Fraud rate & 3.52\% & 3.43\% & 3.48\% \\
+Days covered & 1.0--120.8 & 120.8--152.2 & 152.2--183.0 \\
+Rows with identity data & 26.59\% & 17.67\% & 21.07\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+My data check confirmed that the IDs are unique, the splits do not overlap, they are in time order, and both classes appear in every split.
+Fraud is 3.52\% of training.
+In the training split, 45.12\% of feature values are missing and only 26.59\% of transactions have identity data.
+Transactions with identity data are riskier, with a fraud rate of 7.31\% compared with 2.14\% for those without.
+The data has no card ID, so I joined the six \texttt{card} columns into an approximate card key.
+With this key, 98.66\% of validation rows and 98.05\% of test rows belong to a card that also appears in training.
+My Level~3 question is about this overlap.
+
+%% ---------------------------------------------------------------------------
+\section{Methods}
+
+Every model outputs a fraud probability.
+Anything learned from data, such as medians, scaling, vocabularies and weights, is fitted on the training split only.
+All choices were made on validation.
+
+\subsection{Level 0: Logistic Regression}
+I median-imputed and standardized the 382 numeric columns and one-hot encoded the 33 categorical columns that have at most 64 values.
+This gives 726 inputs and 727 parameters.
+The 16 categorical columns with more values, such as \texttt{card1}, \texttt{addr1} and \texttt{DeviceInfo}, are left out at this level.
+I used scikit-learn's logistic regression with balanced class weights, $C=1$ and the lbfgs solver, which converged after 808 iterations in 224\,s.
+These settings were fixed and not tuned.
+
+\subsection{Level 1: Embedding MLP with History Features}
+For each transaction I compute three history features for two keys, the card key and the card key combined with the purchaser email domain.
+The features are the number of earlier transactions, the days since the last one, and the log amount minus the mean log amount of the earlier ones.
+Only transactions with a strictly earlier timestamp are counted, and labels are never used.
+A unit test checks that shuffling or deleting later rows does not change any earlier feature, and that shuffling the labels changes nothing.
+
+The 382 numeric columns and the 6 history features are transformed with $\mathrm{sign}(x)\log(1+|x|)$, filled with the training median, standardized and clipped to $\pm5$.
+I add 328 missing-value indicators, which gives 716 numeric inputs.
+Each of the 49 categorical columns gets its own embedding with 2 to 16 numbers per value, 359 numbers in total.
+Values seen fewer than 20 times in training share one ``rare or unseen'' row, and missing values have their own row.
+
+The 1,075 inputs pass through two hidden layers with 512 and 256 units, ReLU and dropout 0.2, and end in one output logit.
+The model has 741,904 parameters.
+I trained it with binary cross-entropy and AdamW~\cite{adamw}, using learning rate $10^{-3}$, weight decay $10^{-5}$ and batches of 1,024.
+Training runs for at most 30 epochs, keeps the epoch with the best validation PR-AUC, and stops after 4 epochs without improvement.
+
+To tune it, I started from a default with 256 hidden units and changed one setting at a time with seed 0.
+I tried learning rates of $3\cdot10^{-4}$ and $3\cdot10^{-3}$, widths of 128 and 512, dropout of 0 and 0.4, a 5$\times$ weight on fraud, no history features, and no high-cardinality columns.
+Width 512 had the best validation PR-AUC, 0.548 against 0.544 for the default, so I used it as the final setting.
+The other settings stayed within about 0.01 of the default, except removing the 16 high-cardinality columns, which dropped it to 0.505.
+
+\subsection{Level 2: TabPFN v2 Before and After Fine-Tuning}
+I used the open TabPFN v2 weights (\texttt{tabpfn} 10.2.0) on 92 named columns, 49 of them categorical.
+I left out the anonymous V columns and my history features.
+Categorical values are replaced by their Level~1 vocabulary codes.
+Numeric values stay raw, because TabPFN scales them and handles missing values itself.
+TabPFN v2 was pretrained with at most 10,000 rows per forward pass, so I sampled 30,000 training rows from the last 30 days of the training split.
+The model is an ensemble of 4 members, and each member uses 10,000 of those rows as context.
+Validation and test rows are never sampled, and both are always scored in full.
+
+I made two choices on validation with seed 0.
+First, a sample with 10\% fraud scored 0.499 PR-AUC with the pretrained model, better than the natural share of about 4\%, which scored 0.473.
+Second, a fine-tuning learning rate of $10^{-5}$ scored 0.541, better than $3\cdot10^{-6}$ at 0.523.
+Fine-tuning uses TabPFN's own training loop.
+One epoch passes over every sampled row once, in chunks of 10,000 rows split 80/20 into context and query.
+I changed one thing in the loop, so that after each epoch it scores PR-AUC on the full validation set and keeps the best epoch.
+It runs for at most 10 epochs and stops after 3 epochs without improvement or after 1,200\,s.
+The pretrained and fine-tuned models get the same rows and settings, so the only difference is the weights.
+
+\subsection{Reference: LightGBM}
+I also trained LightGBM~\cite{lightgbm} on the same features as Level~1 as a strong comparison.
+It is not one of the levels.
+It uses default settings with learning rate 0.05, and early stopping on validation picked 497 trees.
+
+%% ---------------------------------------------------------------------------
+\section{Experiments and Results}
+
+\subsection{Setup}
+Fraud is the rare class, so my main metric is PR-AUC (average precision).
+It measures how well fraud is ranked near the top, and random guessing scores the fraud rate~\cite{saito}, which is 0.034 on validation and 0.035 on test.
+Accuracy is not useful here, because a model that never flags fraud would be 96.5\% accurate.
+I also report ROC-AUC and the recall at the threshold that reaches precision 0.50 on validation.
+The same threshold is then used on test without changes.
+
+Levels~1 and~2 were run with seeds 0, 1 and 2, and the tables show the mean $\pm$ the sample standard deviation.
+Level~0 and LightGBM use no random sampling with these settings, so each is a single run.
+Levels~0 and~1 ran on my laptop's CPU (Apple M4), and one Level~1 run took 56 to 65\,s.
+I did not use the laptop's GPU because two runs with the same seed gave different results on it.
+TabPFN would not run on the CPU at these sizes and ran out of memory on my laptop's GPU, so I ran Level~2 on NIU's Metis cluster on one NVIDIA A100.
+A pretrained run took about 116\,s and a fine-tuned run took 1,052 to 1,259\,s.
+
+\begin{table*}[t]
+\caption{Main results on the time split. Seeded rows are mean\,$\pm$\,sd over
+seeds 0, 1 and 2. Recall is at the threshold that reaches precision 0.50 on validation.
+Random guessing gets a PR-AUC of 0.034 (validation) and 0.035 (test). Source:
+\texttt{results/level0\_*}, \texttt{level1\_mlp\_seed*}, \texttt{level2\_tabpfn\_*\_seed*},
+\texttt{reference\_lgbm\_*}.}
+\label{tab:main}
+\centering
+\begin{tabular}{@{}llccccccc@{}}
+\toprule
+ & & & \multicolumn{3}{c}{Validation} & \multicolumn{3}{c}{Test} \\
+\cmidrule(lr){4-6}\cmidrule(l){7-9}
+Level & Model & Params & PR-AUC & ROC-AUC & Recall & PR-AUC & ROC-AUC & Recall \\
+\midrule
+0 & Logistic regression & 727 & 0.410 & 0.848 & 0.363 & 0.187 & 0.832 & 0.367 \\
+1 & Embedding MLP + history features & 741,904 & \ms{0.542}{0.006} & \ms{0.886}{0.002} & \ms{0.553}{0.012} & \ms{0.458}{0.017} & \ms{0.864}{0.008} & \ms{0.507}{0.025} \\
+2 & TabPFN v2, not fine-tuned & n/a & \ms{0.496}{0.003} & \ms{0.882}{0.001} & \ms{0.462}{0.015} & \ms{0.469}{0.003} & \ms{0.879}{0.002} & \ms{0.483}{0.004} \\
+2 & TabPFN v2, fine-tuned & n/a & \ms{0.544}{0.005} & \ms{0.903}{0.003} & \ms{0.523}{0.005} & \ms{0.479}{0.003} & \ms{0.883}{0.004} & \ms{0.508}{0.011} \\
+\midrule
+Ref. & LightGBM, Level 1 features & n/a & 0.622 & 0.926 & 0.612 & 0.523 & 0.891 & 0.551 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{level1_mlp_seed0_curves.png}
+\caption{Level~1, seed 0: loss per epoch (left) and validation PR-AUC per epoch
+(right). The dashed line marks the kept epoch. Source:
+\texttt{config.epoch\_log} in \texttt{results/level1\_mlp\_seed0\_val.json}.}
+\label{fig:curves}
+\end{figure}
+
+\subsection{Main Results}
+Table~\ref{tab:main} shows all levels.
+Level~1 beats Level~0 by 0.13 PR-AUC on validation, which is more than twenty times its seed spread.
+The gap is larger on test, 0.458 against 0.187.
+Level~0 loses more than half of its validation score on test, while Level~1 loses about 15\%.
+Fine-tuning TabPFN adds 0.048 on validation (0.496 to 0.544), about ten times the seed spread, but only 0.010 on test.
+The fraud share, learning rate and epoch were all chosen on validation, so I think the validation gain is too optimistic.
+Even so, the fine-tuned TabPFN, trained on only 30,000 rows, ties Level~1 on validation (0.544 against 0.542) and is a little ahead on test (0.479 against 0.458), with a much smaller seed spread.
+Neither neural model reaches the LightGBM reference, which scores 0.622 on validation and 0.523 on test.
+
+Fig.~\ref{fig:curves} shows that validation loss is lowest around epoch 5, but validation PR-AUC keeps improving until epoch 9.
+The model gets overconfident before its ranking stops improving.
+Its probabilities are therefore not calibrated, even though epoch 9 gives the best ranking.
+
+\begin{table}[t]
+\caption{Test PR-AUC by group (mean\,$\pm$\,sd for Levels 1 and 2). Compare each
+value with the group's fraud rate. Source: \texttt{by\_group} in the test results
+files and \texttt{level0\_diagnosis.json}.}
+\label{tab:groups}
+\centering
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lrcccc@{}}
+\toprule
+Group (test) & Rows & Fraud & L0 & L1 & L2 fine-tuned \\
+\midrule
+Week 22 & 20,740 & 0.028 & 0.294 & \ms{0.412}{0.030} & \ms{0.446}{0.008} \\
+Week 24 & 20,206 & 0.037 & 0.121 & \ms{0.464}{0.004} & \ms{0.511}{0.004} \\
+Identity: no & 69,913 & 0.019 & 0.073 & \ms{0.186}{0.018} & \ms{0.156}{0.011} \\
+Identity: yes & 18,668 & 0.094 & 0.252 & \ms{0.659}{0.011} & \ms{0.678}{0.009} \\
+Card seen: no & 1,723 & 0.044 & 0.492 & \ms{0.632}{0.060} & \ms{0.715}{0.022} \\
+Card seen: yes & 86,858 & 0.035 & 0.185 & \ms{0.454}{0.016} & \ms{0.473}{0.002} \\
+Product W & 69,468 & 0.019 & 0.069 & \ms{0.178}{0.018} & \ms{0.143}{0.012} \\
+Product R & 4,190 & 0.051 & 0.562 & \ms{0.804}{0.023} & \ms{0.687}{0.020} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Results by Group}
+In the proposal feedback, my professor asked why Level~0 dropped from 0.410 to 0.187.
+To answer that, I broke every model down by week, by identity data, by product, and by whether the card was seen in training (Table~\ref{tab:groups}).
+For Level~0, validation PR-AUC goes down every week, from 0.562 to 0.297, while the fraud rate stays about the same.
+That looks like drift.
+Test does not follow the same pattern.
+PR-AUC drops to 0.121 in week 24 and then goes back up to 0.361 and 0.399.
+In week 24 Level~0 flags 1,578 transactions, compared with roughly 500 in other weeks.
+Recall stays about the same and precision falls, which means it is flagging more legitimate transactions, not missing more fraud.
+Levels~1 and~2 do not have this problem in week 24 (0.464 and 0.511).
+
+The weakest group for every model is transactions without identity data, which are about 80\% of test.
+Level~1 scores 0.186 and the fine-tuned TabPFN scores 0.156 there, against a fraud rate of 0.019.
+Product W, the largest product, is just as weak.
+Fine-tuning helped TabPFN the most on these rows, from 0.209 to 0.318 on validation, and made little difference for rows with identity data.
+Level~1 does much better than TabPFN on product R (0.804 against 0.687).
+Rows with a card not seen in training score higher than seen ones, but there are only 1,723 of them, they have a higher fraud rate, and their seed spread is large.
+This is one reason I set up Level~3 the way I did.
+
+%% ---------------------------------------------------------------------------
+\section{Level 3: What Is a Random Split Worth?}
+
+\subsection{Question}
+How much of a random split's advantage comes from having the same cards in training and evaluation, and how much comes from ignoring change over time?
+This is the question from my proposal and progress report.
+It is worth asking because a random split is the easiest way to evaluate a model, and~\cite{lflsphere} found that it raises PR-AUC on this data.
+Also, 98\% of my test rows belong to cards that appear in training, so even my time split has repeat cards.
+
+\subsection{Setup}
+I trained the final Level~1 MLP on three splits of the same 590,540 rows.
+The splits differ only in which rows go where.
+\begin{itemize}
+\item \emph{Random}: the rows are shuffled and cut 70/15/15.
+\item \emph{Card-disjoint}: the card keys are shuffled and cut so that about 70\%, 15\% and 15\% of the rows go to training, validation and test. Each card is on only one side, and there is no time gap between the parts.
+\item \emph{Time}: the split used for Levels~0, 1 and~2.
+\end{itemize}
+The difference between random and card-disjoint shows what repeat cards are worth.
+The difference between card-disjoint and time shows what ignoring time is worth once repeat cards are removed.
+
+Everything else stays the same.
+The history features are computed once over all rows in time order, using only earlier rows and never labels, so each transaction has the same inputs in every split.
+The encoder is fitted on each split's own training rows.
+The network and settings are the final Level~1 ones.
+The epoch and threshold are chosen on each split's own validation rows.
+Each split uses one fixed shuffle and is run with seeds 0, 1 and 2, so only the training seed changes between runs.
+Since the vocabularies are fitted separately for each split, the number of parameters varies a little, from 741,904 to 760,920.
+All nine runs trained on an NVIDIA GTX 1650 Super (4\,GB) in 36 to 141\,s each, using \texttt{level3\_splits.py}.
+As a check, the time-split runs on this GPU scored 0.539 on validation and 0.461 on test.
+That is close to the 0.542 and 0.458 of the Level~1 runs on the CPU and well within the seed spread.
+
+\begin{table}[t]
+\caption{Level 3: the same MLP on three splits, mean\,$\pm$\,sd over seeds 0, 1 and 2.
+``Seen'' is the share of rows whose card key appears in that split's training rows.
+Source: \texttt{results/level3\_\{split\}\_seed\{0,1,2\}\_\{val,test\}.json}.}
+\label{tab:level3}
+\centering
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}llrcccc@{}}
+\toprule
+Split & Part & Rows & Fraud & Seen & PR-AUC & ROC-AUC \\
+\midrule
+\multirow{2}{*}{Random} & val & 88,581 & 0.035 & 0.990 & \ms{0.770}{0.004} & \ms{0.947}{0.001} \\
+ & test & 88,581 & 0.035 & 0.990 & \ms{0.783}{0.003} & \ms{0.952}{0.001} \\
+\multirow{2}{*}{Card-disj.} & val & 90,377 & 0.034 & 0.000 & \ms{0.534}{0.009} & \ms{0.884}{0.011} \\
+ & test & 88,811 & 0.037 & 0.000 & \ms{0.376}{0.010} & \ms{0.773}{0.018} \\
+\multirow{2}{*}{Time} & val & 88,581 & 0.034 & 0.987 & \ms{0.539}{0.007} & \ms{0.887}{0.006} \\
+ & test & 88,581 & 0.035 & 0.981 & \ms{0.461}{0.008} & \ms{0.865}{0.010} \\
+\midrule
+\multicolumn{7}{@{}l}{Differences in test PR-AUC, paired by seed:} \\
+\multicolumn{7}{@{}l}{\quad random $-$ card-disjoint $=$ \ms{0.407}{0.008}} \\
+\multicolumn{7}{@{}l}{\quad card-disjoint $-$ time $=$ \ms{$-$0.086}{0.010} \quad (val: \ms{$-$0.005}{0.007})} \\
+\multicolumn{7}{@{}l}{\quad random $-$ time $=$ \ms{0.322}{0.004}} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\columnwidth]{level3_splits.png}
+\caption{Level 3: PR-AUC of the same MLP on each split (mean\,$\pm$\,sd over seeds
+0, 1 and 2). Black ticks show each part's fraud rate, which is what random guessing scores.}
+\label{fig:level3}
+\end{figure}
+
+\subsection{Results}
+Table~\ref{tab:level3} and Fig.~\ref{fig:level3} show the results.
+The random split makes the same model look much better.
+It scores 0.783 on test against 0.461 for the time split, a gap of 0.322 with a paired seed spread of only 0.004.
+Removing repeat cards, without adding any time gap, removes all of this gain.
+The card-disjoint split scores 0.376 on test, which is 0.086 lower than the time split, and on validation the two are tied ($-0.005 \pm 0.007$).
+So the gap did not break into two positive parts as I had planned.
+Once repeat cards are removed, ignoring time does not raise the score.
+
+Seen cards alone do not explain the result either.
+In the time split, 98\% of test rows have a card seen in training, yet it scores far below the random split, where 99\% are seen.
+Inside the time split, the 1,723 test rows with unseen cards score \ms{0.621}{0.050}, against \ms{0.457}{0.006} for seen ones.
+Seeing a card helps a lot when its training transactions come from the same weeks as the evaluated ones, as in a random split, and much less when they come from earlier weeks.
+I think the labeling rule~\cite{labels} explains this, although I have not tested it directly.
+After a chargeback, later transactions linked to the same card or account are also labeled fraud.
+In a random split, the model can learn that a card is currently being used for fraud from its other transactions in the same weeks.
+
+\subsection{Answer and Limits}
+Almost all of the random split's 0.32 advantage in test PR-AUC comes from evaluating on cards that have transactions from the same period in training, and holding cards out with no time gap scores no higher than the time split, so I found no separate gain from ignoring time.
+
+This answer has limits.
+Each split uses one fixed shuffle, so the seed spread does not include the effect of which cards end up in which part.
+This matters, because the card-disjoint validation and test parts differ by 0.16 PR-AUC even though neither comes later in time.
+The card-disjoint test score is probably less certain than its $\pm0.010$ suggests.
+The card key is also approximate, since it joins six card columns and is not a real card ID.
+All three random-split runs used the full 30 epochs and kept epochs 26, 28 and 30, so the random-split score may be a little low, which would only make the gap bigger.
+Finally, I only tested one model and did not repeat the experiment with TabPFN or LightGBM.
+
+%% ---------------------------------------------------------------------------
+\section{Discussion and Conclusion}
+
+In Level~1, the embeddings for the high-cardinality columns helped the most.
+Removing them lowered validation PR-AUC by 0.039, while every other setting changed it by about 0.01 or less.
+I think this is because columns like \texttt{card1}, \texttt{addr1} and \texttt{DeviceInfo} hold card, billing-region and device information that Level~0 had to leave out.
+TabPFN did better than I expected.
+With only 30,000 rows and no V columns, it matched the full Level~1 MLP, and fine-tuning helped most on rows without identity data, where the pretrained model was weakest.
+Splitting by time and checking scores week by week also paid off, because it showed the week 24 failure of Level~0 that the overall average hid.
+
+Some things did not work.
+My history features did not help.
+Without them, Level~1 scored 0.553\,$\pm$\,0.007 on validation, against 0.542\,$\pm$\,0.006 with them.
+My guess is that Vesta's C and D columns already contain counts and time gaps.
+I ran this ablation only after the final setting was fixed and tested, so I kept the features.
+The fine-tuning gain dropped from 0.048 on validation to 0.010 on test, so most of it was probably specific to the validation period.
+Neither neural model reached LightGBM (0.523 on test), and all models were weak on transactions without identity data, with test PR-AUC between 0.13 and 0.19 for Levels~1 and~2.
+Reproducibility was also harder than I expected.
+The Apple GPU and TabPFN fine-tuning on CUDA both gave different results for the same seed.
+
+Several things limit these conclusions.
+There is only one time split, with about one month each for validation and test, and the drop from validation to test changes from week to week.
+Some of the differences between levels on test may depend on those particular weeks.
+The labels come from chargebacks and are spread to linked transactions, so some fraud labels are assigned by association, and Level~3 suggests this affects what a model learns.
+The fine-tuned TabPFN saw only 30,000 rows and 92 columns, so its comparison with Level~1 is not on equal inputs.
+
+With more time, I would rerun Level~3 with several split shuffles to measure how much the card groups matter, and repeat it with TabPFN and LightGBM.
+I would also test the labeling explanation directly by checking, for each test card, how close in time its nearest labeled training transaction is.
+Finally, I would work on transactions without identity data, since they are most of the traffic and every model does poorly on them.
+
+To sum up, on a time split both the embedding MLP (0.458 test PR-AUC) and the fine-tuned TabPFN trained on 30,000 rows (0.479) beat logistic regression (0.187), but not LightGBM (0.523).
+The same MLP scores 0.783 on a random split.
+Level~3 shows that this higher score comes from having the same cards from the same period in training and evaluation, which a deployed model does not get, since it only sees the past.
+
+\begin{thebibliography}{9}
+
+\bibitem{kaggle}
+Vesta Corporation and IEEE Computational Intelligence Society, ``IEEE-CIS Fraud
+Detection,'' Kaggle competition, 2019. [Online]. Available:
+\url{https://www.kaggle.com/competitions/ieee-fraud-detection}
+
+\bibitem{labels}
+IEEE-CIS Fraud Detection organizers, ``Data description (details and
+discussion),'' Kaggle discussion, 2019. [Online]. Available:
+\url{https://www.kaggle.com/c/ieee-fraud-detection/discussion/101203}
+
+\bibitem{fraudsquad}
+FraudSquad, ``1st place solution, part 2,'' Kaggle write-up, IEEE-CIS Fraud
+Detection, 2019. [Online]. Available:
+\url{https://www.kaggle.com/competitions/ieee-fraud-detection/writeups/fraudsquad-1st-place-solution-part-2}
+
+\bibitem{entity}
+C.~Guo and F.~Berkhahn, ``Entity embeddings of categorical variables,''
+arXiv:1604.06737, 2016.
+
+\bibitem{tabpfn}
+N.~Hollmann, S.~M\"uller, L.~Purucker, A.~Krishnakumar, M.~K\"orfer, S.~B.~Hoo,
+R.~T.~Schirrmeister, and F.~Hutter, ``Accurate predictions on small data with a
+tabular foundation model,'' \emph{Nature}, vol.~637, pp.~319--326, 2025.
+
+\bibitem{lflsphere}
+lflsphere, ``ieee-fraud-detection,'' GitHub repository. [Online]. Available:
+\url{https://github.com/lflsphere/ieee-fraud-detection}
+
+\bibitem{adamw}
+I.~Loshchilov and F.~Hutter, ``Decoupled weight decay regularization,'' in
+\emph{Proc. ICLR}, 2019.
+
+\bibitem{lightgbm}
+G.~Ke, Q.~Meng, T.~Finley, T.~Wang, W.~Chen, W.~Ma, Q.~Ye, and T.-Y.~Liu,
+``LightGBM: A highly efficient gradient boosting decision tree,'' in \emph{Proc.
+NeurIPS}, 2017, pp.~3146--3154.
+
+\bibitem{saito}
+T.~Saito and M.~Rehmsmeier, ``The precision-recall plot is more informative than
+the ROC plot when evaluating binary classifiers on imbalanced datasets,''
+\emph{PLoS ONE}, vol.~10, no.~3, e0118432, 2015.
+
+\end{thebibliography}
+
+\section*{AI Tool Use}
+I used Claude Code (Claude Opus 5.5) during the whole project.
+It wrote and ran the scripts for the data check, Level~0, the history features and their unit test, the Level~0 diagnosis, Level~1, the LightGBM reference and the results summary.
+It also wrote the Level~2 TabPFN script and the Metis job file, and I ran those on the cluster.
+For Level~3, it wrote and ran \texttt{level3\_splits.py}.
+It suggested options for the models and the Level~3 question, and I picked among them.
+I chose the second history key (card with email domain) and asked for the Level~0 diagnosis after my professor's feedback.
+I checked the numbers in the tables against the output of \texttt{summarize\_results.py} and \texttt{level3\_splits.py --summary}, 
+No code from competition participants or other public projects was used.
+
+\end{document}

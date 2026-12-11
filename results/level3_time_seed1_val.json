@@ -1,0 +1,343 @@
+{
+  "name": "level3_time_seed1_val",
+  "time": "2026-12-10 22:46:37",
+  "config": {
+    "model": "embedding MLP",
+    "lr": 0.001,
+    "hidden": 512,
+    "dropout": 0.2,
+    "pos_weight": 1.0,
+    "history_features": true,
+    "high_cardinality": true,
+    "weight_decay": 1e-05,
+    "batch_size": 1024,
+    "max_epochs": 30,
+    "patience": 4,
+    "min_count": 20,
+    "seed": 1,
+    "best_epoch": 5,
+    "epochs_run": 9,
+    "train_seconds": 41.3,
+    "train_rows": 413378,
+    "device": "cuda",
+    "parameters": 741904,
+    "numeric_inputs": 388,
+    "missing_indicators": 328,
+    "categorical_columns": 49,
+    "embedding_dims": [
+      4,
+      16,
+      16,
+      16,
+      3,
+      16,
+      3,
+      16,
+      6,
+      16,
+      16,
+      2,
+      2,
+      2,
+      3,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      15,
+      9,
+      3,
+      2,
+      15,
+      6,
+      16,
+      16,
+      10,
+      3,
+      3,
+      3,
+      10,
+      13,
+      2,
+      2,
+      2,
+      16,
+      16,
+      3,
+      16,
+      3,
+      2,
+      2,
+      2,
+      2,
+      2,
+      16
+    ],
+    "history_columns": [
+      "card_n_prev",
+      "card_days_since_prev",
+      "card_amt_vs_prev",
+      "card_email_n_prev",
+      "card_email_days_since_prev",
+      "card_email_amt_vs_prev"
+    ],
+    "early_stopping": "best validation PR-AUC",
+    "threshold_chosen_on": "validation",
+    "epoch_log": [
+      {
+        "epoch": 1,
+        "train_loss": 0.1046661212618959,
+        "val_loss": 0.09908872097730637,
+        "val_pr_auc": 0.4833611455689407
+      },
+      {
+        "epoch": 2,
+        "train_loss": 0.0862943824266168,
+        "val_loss": 0.09927438944578171,
+        "val_pr_auc": 0.5054453972847245
+      },
+      {
+        "epoch": 3,
+        "train_loss": 0.07885109183513636,
+        "val_loss": 0.09522874653339386,
+        "val_pr_auc": 0.516386520411248
+      },
+      {
+        "epoch": 4,
+        "train_loss": 0.07314947290978233,
+        "val_loss": 0.09607002139091492,
+        "val_pr_auc": 0.5200683848017503
+      },
+      {
+        "epoch": 5,
+        "train_loss": 0.06897474133843601,
+        "val_loss": 0.09835655242204666,
+        "val_pr_auc": 0.5317371978906621
+      },
+      {
+        "epoch": 6,
+        "train_loss": 0.06541106709537034,
+        "val_loss": 0.10156196355819702,
+        "val_pr_auc": 0.5285353914168794
+      },
+      {
+        "epoch": 7,
+        "train_loss": 0.062397193254418476,
+        "val_loss": 0.1003653034567833,
+        "val_pr_auc": 0.5286395059596334
+      },
+      {
+        "epoch": 8,
+        "train_loss": 0.05940552593510056,
+        "val_loss": 0.10149582475423813,
+        "val_pr_auc": 0.5288538649823912
+      },
+      {
+        "epoch": 9,
+        "train_loss": 0.05689153034571264,
+        "val_loss": 0.1099308580160141,
+        "val_pr_auc": 0.5090401414386526
+      }
+    ],
+    "versions": {
+      "torch": "2.6.0+cu126",
+      "numpy": "1.26.4",
+      "pandas": "2.1.4",
+      "scikit-learn": "1.6.1"
+    },
+    "split": "time",
+    "split_seed": 0,
+    "split_rows": {
+      "train": 413378,
+      "val": 88581,
+      "test": 88581
+    },
+    "split_fraud_rate": {
+      "train": 0.03516878014795175,
+      "val": 0.03434145019812375,
+      "test": 0.03480430340592226
+    },
+    "card_seen_in_train_share": {
+      "val": 0.9866224133843601,
+      "test": 0.9805488761698332
+    },
+    "gpu": "NVIDIA GeForce GTX 1650 SUPER"
+  },
+  "metrics": {
+    "pr_auc": 0.5317371978906621,
+    "roc_auc": 0.8915032828261342,
+    "threshold": 0.15036283433437347,
+    "precision_target": 0.5,
+    "precision_at_threshold": 0.5,
+    "recall_at_threshold": 0.522353714661407,
+    "flagged": 3178,
+    "rows": 88581,
+    "fraud_rate": 0.03434145019812375,
+    "by_group": {
+      "week": {
+        "17": {
+          "pr_auc": 0.671800216437329,
+          "roc_auc": 0.9239110409264377,
+          "threshold": 0.15036283433437347,
+          "precision_target": 0.5,
+          "precision_at_threshold": 0.5688888888888889,
+          "recall_at_threshold": 0.6274509803921569,
+          "flagged": 675,
+          "rows": 17747,
+          "fraud_rate": 0.034484701639713754
+        },
+        "18": {
+          "pr_auc": 0.5630641145131433,
+          "roc_auc": 0.9047060264768543,
+          "threshold": 0.15036283433437347,
+          "precision_target": 0.5,
+          "precision_at_threshold": 0.5248618784530387,
+          "recall_at_threshold": 0.5483405483405484,
+          "flagged": 724,
+          "rows": 19622,
+          "fraud_rate": 0.03531750076444807
+        },
+        "19": {
+          "pr_auc": 0.504107982928439,
+          "roc_auc": 0.8848774201880967,
+          "threshold": 0.15036283433437347,
+          "precision_target": 0.5,
+          "precision_at_threshold": 0.541095890410959,
+          "recall_at_threshold": 0.4906832298136646,
+          "flagged": 584,
+          "rows": 18630,
+          "fraud_rate": 0.0345679012345679
+        },
+        "20": {
+          "pr_auc": 0.4718060929380088,
+          "roc_auc": 0.8787760677206683,
+          "threshold": 0.15036283433437347,
+          "precision_target": 0.5,
+          "precision_at_threshold": 0.48562300319488816,
+          "recall_at_threshold": 0.45852187028657615,
+          "flagged": 626,
+          "rows": 18460,
+          "fraud_rate": 0.03591549295774648
+        },
+        "21": {
+          "pr_auc": 0.4251131498232843,
+          "roc_auc": 0.855056933602375,
+          "threshold": 0.15036283433437347,
+          "precision_target": 0.5,
+          "precision_at_threshold": 0.3602811950790861,
+          "recall_at_threshold": 0.47674418604651164,
+          "flagged": 569,
+          "rows": 14122,
+          "fraud_rate": 0.030448944908653165
+        }
+      },
+      "card_seen_in_train": {
+        "False": {
+          "pr_auc": 0.7272540577522429,
+          "roc_auc": 0.9440150086114985,
+          "threshold": 0.15036283433437347,
+          "precision_target": 0.5,
+          "precision_at_threshold": 0.6555555555555556,
+          "recall_at_threshold": 0.6629213483146067,
+          "flagged": 90,
+          "rows": 1185,
+          "fraud_rate": 0.0751054852320675
+        },
+        "True": {
+          "pr_auc": 0.5259000770341925,
+          "roc_auc": 0.8898529423978317,
+          "threshold": 0.15036283433437347,
+          "precision_target": 0.5,
+          "precision_at_threshold": 0.4954663212435233,
+          "recall_at_threshold": 0.5181171689806976,
+          "flagged": 3088,
+          "rows": 87396,
+          "fraud_rate": 0.03378873174973683
+        }
+      },
+      "has_identity": {
+        "False": {
+          "pr_auc": 0.254553482136933,
+          "roc_auc": 0.8456591698673269,
+          "threshold": 0.15036283433437347,
+          "precision_target": 0.5,
+          "precision_at_threshold": 0.32698170731707316,
+          "recall_at_threshold": 0.281496062992126,
+          "flagged": 1312,
+          "rows": 72927,
+          "fraud_rate": 0.02089760993870583
+        },
+        "True": {
+          "pr_auc": 0.7632591734170552,
+          "roc_auc": 0.929724158056538,
+          "threshold": 0.15036283433437347,
+          "precision_target": 0.5,
+          "precision_at_threshold": 0.6216505894962486,
+          "recall_at_threshold": 0.764163372859025,
+          "flagged": 1866,
+          "rows": 15654,
+          "fraud_rate": 0.09697201993100805
+        }
+      },
+      "product": {
+        "C": {
+          "pr_auc": 0.778844588356949,
+          "roc_auc": 0.9246641406569441,
+          "threshold": 0.15036283433437347,
+          "precision_target": 0.5,
+          "precision_at_threshold": 0.5980519480519481,
+          "recall_at_threshold": 0.8008695652173913,
+          "flagged": 1540,
+          "rows": 9125,
+          "fraud_rate": 0.12602739726027398
+        },
+        "H": {
+          "pr_auc": 0.687898436129899,
+          "roc_auc": 0.9353555268261151,
+          "threshold": 0.15036283433437347,
+          "precision_target": 0.5,
+          "precision_at_threshold": 0.6496350364963503,
+          "recall_at_threshold": 0.6357142857142857,
+          "flagged": 137,
+          "rows": 2350,
+          "fraud_rate": 0.059574468085106386
+        },
+        "R": {
+          "pr_auc": 0.824465128429971,
+          "roc_auc": 0.9642628705148206,
+          "threshold": 0.15036283433437347,
+          "precision_target": 0.5,
+          "precision_at_threshold": 0.7712418300653595,
+          "recall_at_threshold": 0.7375,
+          "flagged": 153,
+          "rows": 3365,
+          "fraud_rate": 0.0475482912332838
+        },
+        "S": {
+          "pr_auc": 0.595752485076094,
+          "roc_auc": 0.8550323240617672,
+          "threshold": 0.15036283433437347,
+          "precision_target": 0.5,
+          "precision_at_threshold": 0.6091954022988506,
+          "recall_at_threshold": 0.4953271028037383,
+          "flagged": 87,
+          "rows": 1450,
+          "fraud_rate": 0.07379310344827586
+        },
+        "W": {
+          "pr_auc": 0.2476445513007582,
+          "roc_auc": 0.8446624346830542,
+          "threshold": 0.15036283433437347,
+          "precision_target": 0.5,
+          "precision_at_threshold": 0.32355273592386996,
+          "recall_at_threshold": 0.27474747474747474,
+          "flagged": 1261,
+          "rows": 72291,
+          "fraud_rate": 0.02054197617960742
+        }
+      }
+    }
+  }
+}

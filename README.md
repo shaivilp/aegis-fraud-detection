@@ -353,6 +353,29 @@ On the GPU, the pretrained model reproduces exactly, but fine-tuning does not. T
 
 Fine-tuning achieved the Level 2 standard. The validation PR-AUC improved by ~0.048 (0.496±0.003→0.544±0.005), an enhancement of around 10x that of the large seed range. On testing however, the improvement reduced to just 0.010 (0.469→0.479). As the epoch, learning rate and 10% fraud rule were all validated, therefore the validation result is likely to be overly positive. Despite being trained on just 30,000 rows, the fine-tuned model performed equally well to Level 1 on validation (0.544 = 0.542) and better than Level 1 on test (0.479 > 0.458). Furthermore, the test range was considerably smaller (0.003 compared to 0.017). Again, LightGBM remains highly effective with validation and test results of 0.622 and 0.523 respectively. Nearly all the enhancement occurred within the areas of poorest pre-training performance; namely, non-identity rows (validation: 0.209→0.318, test: 0.128→0.156) and product W (0.197→0.309). Rows containing identity information and products C, H and R all showed little change. Product S had a large increase (0.402→0.537) but this is too variable to trust as it has a large range (0.102). Most of the enhancement was realised within the initial 5 epochs. The number of epochs used were 7, 5 and 7 so the maximum of 10 was never reached. However, fine-tuning is time consuming and takes approximately between 1050-1260 seconds per instance compared to 116 seconds for pre-training. Furthermore, results obtained using the same GPU parameters can vary by ~0.002 – although this is relatively minor when compared to the validation enhancement, it is a fifth of the test enhancement.
 
+## 9. Level 3: what is a random split worth?
+
+**Question.** How much of a random split's advantage comes from seeing the same cards in training and evaluation, and how much from ignoring change over time?
+
+**Setup.** `level3_splits.py` trains the final Level 1 MLP on three splits of the same rows: a random 70/15/15 split, a card-disjoint split (card keys shuffled and cut so about 70/15/15 of the rows fall on each side, every card on one side only), and the time split. The history features, network, settings, early stopping and threshold rule are the same; only the split changes. Each split uses one fixed shuffle and seeds 0, 1 and 2. All nine runs trained on an NVIDIA GTX 1650 Super in 36 to 141 seconds each.
+
+Printed by `python level3_splits.py --summary` from `results/level3_{split}_seed{0,1,2}_{val,test}.json`:
+
+| Split | Part | Rows | Fraud rate | Card seen in train | PR-AUC | ROC-AUC | Kept epochs |
+|---|---|---:|---:|---:|---:|---:|---|
+| Random | val | 88,581 | 0.035 | 0.990 | 0.770 ± 0.004 | 0.947 ± 0.001 | 26, 28, 30 |
+| Random | test | 88,581 | 0.035 | 0.990 | 0.783 ± 0.003 | 0.952 ± 0.001 | 26, 28, 30 |
+| Card-disjoint | val | 90,377 | 0.034 | 0.000 | 0.534 ± 0.009 | 0.884 ± 0.011 | 5, 10, 5 |
+| Card-disjoint | test | 88,811 | 0.037 | 0.000 | 0.376 ± 0.010 | 0.773 ± 0.018 | 5, 10, 5 |
+| Time | val | 88,581 | 0.034 | 0.987 | 0.539 ± 0.007 | 0.887 ± 0.006 | 9, 5, 11 |
+| Time | test | 88,581 | 0.035 | 0.981 | 0.461 ± 0.008 | 0.865 ± 0.010 | 9, 5, 11 |
+
+Test PR-AUC differences, paired by seed: random − card-disjoint = 0.407 ± 0.008, card-disjoint − time = −0.086 ± 0.010 (validation: −0.005 ± 0.007), random − time = 0.322 ± 0.004.
+
+![Level 3: PR-AUC per split](figures/level3_splits.png)
+
+**Answer.** Essentially all of the random split's 0.32 advantage in test PR-AUC comes from evaluating on cards whose transactions from the same period are in training; holding cards out with no time gap scores no higher than the time split, so I find no separate benefit from ignoring time. Limits: one split shuffle per split, an approximate card key, the random-split runs reached the 30-epoch cap, and only the MLP was tested. The time-split rerun on this GPU (0.539 / 0.461) matches the Level 1 CPU files (0.542 / 0.458) within the seed spread. The full discussion is in `report.pdf`.
+
 ## Results
 
 | Level | Model | Validation PR-AUC | Test PR-AUC | Results files |
@@ -362,6 +385,9 @@ Fine-tuning achieved the Level 2 standard. The validation PR-AUC improved by ~0.
 | Reference | LightGBM on the Level 1 features (not a level) | 0.622 | 0.523 | `results/reference_lgbm_val.json`, `results/reference_lgbm_test.json` |
 | 2 | TabPFN, not fine-tuned | 0.496 ± 0.003 | 0.469 ± 0.003 | `results/level2_tabpfn_base_seed{0,1,2}_val.json`, `results/level2_tabpfn_base_seed{0,1,2}_test.json` |
 | 2 | TabPFN, fine-tuned | 0.544 ± 0.005 | 0.479 ± 0.003 | `results/level2_tabpfn_ft_seed{0,1,2}_val.json`, `results/level2_tabpfn_ft_seed{0,1,2}_test.json` |
+| 3 | Level 1 MLP on a random split | 0.770 ± 0.004 | 0.783 ± 0.003 | `results/level3_random_seed{0,1,2}_*.json` |
+| 3 | Level 1 MLP on a card-disjoint split | 0.534 ± 0.009 | 0.376 ± 0.010 | `results/level3_card_disjoint_seed{0,1,2}_*.json` |
+| 3 | Level 1 MLP on the time split (rerun on GPU) | 0.539 ± 0.007 | 0.461 ± 0.008 | `results/level3_time_seed{0,1,2}_*.json` |
 
 Seeded rows show the mean ± the sample standard deviation over seeds 0, 1 and 2.
 
@@ -382,6 +408,15 @@ python level1_mlp.py --ablate      # the final setting without history features,
 python reference_lgbm.py           # the LightGBM reference: validation and test
 python summarize_results.py        # prints the tables in this README from results/
 ```
+
+Level 3 runs after Level 1 (it reuses the Level 1 model and final settings) and uses a CUDA GPU when one is present:
+
+```
+python level3_splits.py            # the Level 1 MLP on random, card-disjoint and time splits, seeds 0, 1, 2
+python level3_splits.py --summary  # prints the Level 3 table and draws figures/level3_splits.png
+```
+
+The final report is `report.pdf`; its LaTeX source and figures are in `report/`.
 
 Level 1 trains on the CPU when no CUDA GPU is present, because Apple's MPS GPU gives slightly different results on every run with the same seed. On the CPU, a rerun reproduces the results files exactly.
 
